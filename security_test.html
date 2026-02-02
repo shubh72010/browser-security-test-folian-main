@@ -1,0 +1,768 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Folian Forensic Analysis: TRUTH AUDIT</title>
+    <style>
+        :root {
+            --bg: #0a0a0a;
+            --text-main: #eee;
+            --text-dim: #777;
+            --border: #222;
+            --high-entropy: #ff3333;
+            --med-entropy: #ff9933;
+            --low-entropy: #33cc33;
+            --blocked: #444;
+            --pass: #33cc33;
+            --fail: #ff3333;
+            --warn: #ff9933;
+            --info: #3399ff;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            background: var(--bg);
+            color: var(--text-main);
+            font-family: 'Berkeley Mono', 'JetBrains Mono', 'Consolas', monospace;
+            font-size: 13px;
+            margin: 0;
+            padding: 20px;
+            line-height: 1.5;
+        }
+
+        header {
+            border-bottom: 2px solid var(--border);
+            padding-bottom: 20px;
+            margin-bottom: 30px;
+        }
+
+        h1 {
+            margin: 0 0 10px 0;
+            font-size: 22px;
+            color: #fff;
+            letter-spacing: -0.5px;
+            font-weight: 700;
+        }
+
+        .forensic-monitor {
+            background: #151515;
+            border: 1px solid #333;
+            padding: 20px;
+            margin-top: 20px;
+            display: flex;
+            gap: 40px;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+
+        .status-item {
+            display: flex;
+            flex-direction: column;
+        }
+
+        .status-label {
+            font-size: 10px;
+            text-transform: uppercase;
+            color: #666;
+            font-weight: bold;
+            letter-spacing: 0.5px;
+        }
+
+        .status-val {
+            font-size: 20px;
+            font-weight: 800;
+        }
+
+        .exposed {
+            color: var(--fail);
+        }
+
+        .hardened {
+            color: var(--pass);
+        }
+
+        .inconsistent {
+            color: var(--warn);
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 40px;
+        }
+
+        th {
+            text-align: left;
+            border-bottom: 2px solid var(--border);
+            padding: 12px 8px;
+            color: #777;
+            text-transform: uppercase;
+            font-size: 11px;
+            font-weight: 700;
+        }
+
+        td {
+            border-bottom: 1px solid var(--border);
+            padding: 12px 8px;
+            vertical-align: top;
+        }
+
+        tr:hover td {
+            background: #121212;
+        }
+
+        .tag {
+            display: inline-block;
+            padding: 3px 6px;
+            border-radius: 2px;
+            font-size: 10px;
+            font-weight: 900;
+            color: #000;
+        }
+
+        .tag-high {
+            background: var(--high-entropy);
+        }
+
+        .tag-med {
+            background: var(--med-entropy);
+        }
+
+        .tag-low {
+            background: var(--low-entropy);
+        }
+
+        .tag-none {
+            background: var(--blocked);
+            color: #ccc;
+        }
+
+        .val {
+            word-break: break-all;
+            color: #fff;
+            border-left: 2px solid #333;
+            padding-left: 10px;
+            font-family: 'Berkeley Mono', 'JetBrains Mono', monospace;
+        }
+
+        .note {
+            color: var(--text-dim);
+            font-size: 11px;
+            line-height: 1.4;
+        }
+
+        .spoof-alert {
+            color: var(--fail);
+            font-weight: bold;
+            display: block;
+            margin-top: 5px;
+            font-size: 10px;
+            text-transform: uppercase;
+        }
+
+        .sec-header {
+            font-size: 16px;
+            font-weight: 700;
+            margin: 30px 0 15px 0;
+            color: #fff;
+            padding-bottom: 8px;
+            border-bottom: 1px solid #333;
+        }
+
+        #summary-log {
+            font-size: 11px;
+            color: var(--text-dim);
+            max-width: 400px;
+        }
+    </style>
+</head>
+
+<body>
+
+    <header>
+        <h1>Folian Forensic Engine v6.1 (TRUTH AUDIT)</h1>
+        <p>Analyzing browser transparency, hardware leaks, and identity consistency.</p>
+
+        <div class="forensic-monitor">
+            <div class="status-item">
+                <span class="status-label">Privacy State</span>
+                <span id="stat-label" class="status-val">ANALYZING...</span>
+            </div>
+            <div class="status-item">
+                <span class="status-label">Leak Index</span>
+                <span id="stat-leak" class="status-val">--/10</span>
+            </div>
+            <div class="status-item">
+                <span class="status-label">Integrity Score</span>
+                <span id="stat-integrity" class="status-val">--/100</span>
+            </div>
+            <div id="summary-log"></div>
+        </div>
+    </header>
+
+    <div id="report"></div>
+
+    <script>
+        // --- AUDIT STATE ---
+        const Audit = {
+            integrityScore: 100,
+            leakIndex: 0,
+            protectionCount: 0,
+            issues: [],
+
+            deduct(pts, reason) {
+                this.integrityScore = Math.max(0, this.integrityScore - pts);
+                this.issues.push(reason);
+            },
+            leak(pts) {
+                this.leakIndex = Math.min(10, this.leakIndex + pts);
+            },
+            protect() {
+                this.protectionCount++;
+            }
+        };
+
+        // --- CORE PROBES ---
+        const Probes = {
+            getMath() {
+                const M = Math;
+                const acosh = M.acosh || ((v) => M.log(v + M.sqrt(v * v - 1)));
+                
+                return {
+                    acos: M.acos(0.123456789),
+                    acosh: acosh(1e308),
+                    sin: M.sin(-1e300),
+                    tan: M.tan(-1e300)
+                };
+            },
+
+            async getAudio() {
+                try {
+                    const AC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+                    if (!AC) {
+                        return { val: "Unsupported", status: "none", reason: "AudioContext API not available in this browser." };
+                    }
+
+                    const ctx = new AC(1, 5000, 44100);
+                    const osc = ctx.createOscillator();
+                    osc.type = 'triangle';
+                    osc.frequency.value = 10000;
+                    
+                    const comp = ctx.createDynamicsCompressor();
+                    comp.threshold.value = -50;
+                    comp.knee.value = 40;
+                    comp.ratio.value = 12;
+                    comp.attack.value = 0;
+                    comp.release.value = 0.25;
+                    
+                    osc.connect(comp);
+                    comp.connect(ctx.destination);
+                    osc.start(0);
+                    
+                    const buf = await ctx.startRendering();
+                    const sig = buf.getChannelData(0).slice(4500);
+                    
+                    let sum = 0;
+                    for (let i = 0; i < sig.length; i++) {
+                        sum += Math.abs(sig[i]);
+                    }
+
+                    if (sum === 0) {
+                        Audit.protect();
+                        return {
+                            val: "0.000000000000000 (Silenced)",
+                            status: "none",
+                            reason: "Audio API returning complete silence. Privacy protection active."
+                        };
+                    }
+
+                    // Check if value is suspiciously constant or rounded
+                    const rounded = Math.round(sum * 1e6) / 1e6;
+                    if (Math.abs(sum - rounded) < 1e-10) {
+                        Audit.protect();
+                        return {
+                            val: sum.toFixed(15) + " (Likely noise)",
+                            status: "low",
+                            reason: "Audio fingerprint appears rounded or synthetic. Possible noise injection."
+                        };
+                    }
+
+                    Audit.leak(2);
+                    return {
+                        val: sum.toFixed(15),
+                        status: "high",
+                        reason: "Unique audio stack signature exposed. Hardware-specific rendering detected."
+                    };
+                } catch (e) {
+                    Audit.protect();
+                    return {
+                        val: `Blocked (${e.name})`,
+                        status: "none",
+                        reason: "Audio API blocked or permission denied."
+                    };
+                }
+            },
+
+            getCanvas() {
+                try {
+                    const c = document.createElement('canvas');
+                    const ctx = c.getContext('2d');
+                    if (!ctx) {
+                        return { val: "Unsupported", status: "none", reason: "Canvas API not available." };
+                    }
+
+                    const render = () => {
+                        c.width = 200;
+                        c.height = 50;
+                        
+                        ctx.textBaseline = 'top';
+                        ctx.font = '14px Arial';
+                        ctx.textBaseline = 'alphabetic';
+                        ctx.fillStyle = '#f60';
+                        ctx.fillRect(125, 1, 62, 20);
+                        ctx.fillStyle = '#069';
+                        ctx.fillText('Forensic Probe 🔍', 2, 15);
+                        ctx.fillStyle = 'rgba(102, 204, 0, 0.7)';
+                        ctx.fillText('Forensic Probe 🔍', 4, 17);
+                        
+                        return c.toDataURL();
+                    };
+
+                    // Test for noise by rendering twice
+                    const d1 = render();
+                    ctx.clearRect(0, 0, c.width, c.height);
+                    const d2 = render();
+
+                    if (d1 !== d2) {
+                        Audit.protect();
+                        return {
+                            val: "Randomized on each render",
+                            status: "low",
+                            reason: "Canvas returns different values per render. Random noise injection detected."
+                        };
+                    }
+
+                    // Check if canvas is completely blocked
+                    if (d1.length < 100) {
+                        Audit.protect();
+                        return {
+                            val: "Blocked",
+                            status: "none",
+                            reason: "Canvas API blocked or returning minimal data."
+                        };
+                    }
+
+                    Audit.leak(3);
+                    return {
+                        val: this.hash(d1),
+                        status: "high",
+                        reason: "Stable canvas fingerprint. GPU/font rendering signature exposed."
+                    };
+                } catch (e) {
+                    Audit.protect();
+                    return {
+                        val: `Error (${e.name})`,
+                        status: "none",
+                        reason: "Canvas API error or blocked."
+                    };
+                }
+            },
+
+            getWebGL() {
+                try {
+                    const c = document.createElement('canvas');
+                    const gl = c.getContext('webgl') || c.getContext('experimental-webgl');
+                    
+                    if (!gl) {
+                        Audit.protect();
+                        return {
+                            val: "Disabled",
+                            status: "none",
+                            reason: "WebGL completely disabled or unavailable."
+                        };
+                    }
+
+                    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+                    if (!dbg) {
+                        Audit.protect();
+                        return {
+                            val: "Masked by browser",
+                            status: "low",
+                            reason: "WEBGL_debug_renderer_info extension blocked. GPU info masked."
+                        };
+                    }
+
+                    const vendor = gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL);
+                    const renderer = gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL);
+
+                    // Check for generic/spoofed values
+                    if (renderer.includes("SwiftShader") || renderer.includes("llvmpipe")) {
+                        return {
+                            val: `${vendor} | ${renderer}`,
+                            status: "med",
+                            reason: "Software rendering detected. Possibly sandboxed or virtualized."
+                        };
+                    }
+
+                    Audit.leak(3);
+                    return {
+                        val: `${vendor} | ${renderer}`,
+                        status: "high",
+                        reason: "Direct hardware GPU identification exposed. Highly identifying."
+                    };
+                } catch (e) {
+                    Audit.protect();
+                    return {
+                        val: `Blocked (${e.name})`,
+                        status: "none",
+                        reason: "WebGL API blocked or error occurred."
+                    };
+                }
+            },
+
+            getScreen() {
+                const w = window.screen.width;
+                const h = window.screen.height;
+                const d = window.screen.colorDepth;
+                const ratio = window.devicePixelRatio || 1;
+
+                if (w === 0 || h === 0) {
+                    Audit.protect();
+                    return {
+                        val: "Blocked",
+                        status: "none",
+                        reason: "Screen dimensions hidden."
+                    };
+                }
+
+                // Common resolutions are less identifying
+                const common = [
+                    [1920, 1080], [1366, 768], [1440, 900], [1536, 864],
+                    [1280, 720], [2560, 1440], [3840, 2160]
+                ];
+                
+                const isCommon = common.some(([cw, ch]) => 
+                    (w === cw && h === ch) || (w === ch && h === cw)
+                );
+
+                if (isCommon) {
+                    Audit.leak(0.5);
+                    return {
+                        val: `${w}×${h} @ ${d}bit, ${ratio}x DPR`,
+                        status: "low",
+                        reason: "Common screen resolution. Low identifying power."
+                    };
+                }
+
+                Audit.leak(1.5);
+                return {
+                    val: `${w}×${h} @ ${d}bit, ${ratio}x DPR`,
+                    status: "med",
+                    reason: "Uncommon screen resolution. Moderate identifying signal."
+                };
+            },
+
+            getTimezone() {
+                const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+                const offset = new Date().getTimezoneOffset();
+                
+                Audit.leak(1);
+                return {
+                    val: `${tz} (UTC${offset > 0 ? '-' : '+'}${Math.abs(offset / 60)})`,
+                    status: "med",
+                    reason: "Geographic location inference from timezone."
+                };
+            },
+
+            getLanguages() {
+                const langs = navigator.languages || [navigator.language];
+                
+                if (langs.length === 0) {
+                    Audit.protect();
+                    return {
+                        val: "Hidden",
+                        status: "none",
+                        reason: "Language preferences hidden."
+                    };
+                }
+
+                Audit.leak(1);
+                return {
+                    val: langs.join(', '),
+                    status: "med",
+                    reason: "Language preferences reveal user behavior patterns."
+                };
+            },
+
+            getPlugins() {
+                const plugins = Array.from(navigator.plugins || []).map(p => p.name);
+                
+                if (plugins.length === 0) {
+                    Audit.protect();
+                    return {
+                        val: "None detected / Blocked",
+                        status: "none",
+                        reason: "Plugin enumeration blocked or empty."
+                    };
+                }
+
+                Audit.leak(2);
+                return {
+                    val: plugins.join(', '),
+                    status: "high",
+                    reason: "Plugin list is highly identifying across browsers."
+                };
+            },
+
+            checkConsistency() {
+                const issues = [];
+                const nav = navigator;
+
+                // Extract OS from User Agent
+                const ua = nav.userAgent;
+                let uaOS = 'Unknown';
+                if (ua.includes('Windows NT')) uaOS = 'Windows';
+                else if (ua.includes('Mac OS X')) uaOS = 'Mac';
+                else if (ua.includes('Linux') && !ua.includes('Android')) uaOS = 'Linux';
+                else if (ua.includes('Android')) uaOS = 'Android';
+                else if (ua.includes('iPhone') || ua.includes('iPad')) uaOS = 'iOS';
+
+                // Extract OS from Platform
+                const plat = nav.platform;
+                let platOS = 'Unknown';
+                if (plat.includes('Win')) platOS = 'Windows';
+                else if (plat.includes('Mac')) platOS = 'Mac';
+                else if (plat.includes('Linux')) platOS = 'Linux';
+                else if (plat.includes('Android')) platOS = 'Android';
+                else if (plat.includes('iPhone') || plat.includes('iPad')) platOS = 'iOS';
+
+                // Check for mismatches
+                if (uaOS !== 'Unknown' && platOS !== 'Unknown' && uaOS !== platOS) {
+                    issues.push({
+                        type: 'OS Mismatch',
+                        detail: `UserAgent indicates ${uaOS}, but Platform reports ${platOS}`,
+                        severity: 'high'
+                    });
+                    Audit.deduct(40, `OS Mismatch: UA=${uaOS}, Platform=${platOS}`);
+                }
+
+                // Check hardware memory
+                if (nav.deviceMemory !== undefined) {
+                    if (nav.deviceMemory <= 0 || nav.deviceMemory > 256) {
+                        issues.push({
+                            type: 'Suspicious Memory',
+                            detail: `Device memory reported as ${nav.deviceMemory}GB (unusual)`,
+                            severity: 'med'
+                        });
+                        Audit.deduct(20, `Unusual memory value: ${nav.deviceMemory}GB`);
+                    }
+                }
+
+                // Check hardware concurrency
+                if (nav.hardwareConcurrency !== undefined) {
+                    if (nav.hardwareConcurrency <= 0 || nav.hardwareConcurrency > 128) {
+                        issues.push({
+                            type: 'Suspicious CPU',
+                            detail: `Hardware concurrency reported as ${nav.hardwareConcurrency} (unusual)`,
+                            severity: 'med'
+                        });
+                        Audit.deduct(20, `Unusual CPU cores: ${nav.hardwareConcurrency}`);
+                    }
+                }
+
+                // Check for headless indicators
+                if (nav.webdriver) {
+                    issues.push({
+                        type: 'Automation Detected',
+                        detail: 'navigator.webdriver is true',
+                        severity: 'high'
+                    });
+                    Audit.deduct(30, 'Webdriver detected (automation)');
+                }
+
+                // Check for phantom indicators
+                if (window.callPhantom || window._phantom) {
+                    issues.push({
+                        type: 'Headless Browser',
+                        detail: 'PhantomJS indicators detected',
+                        severity: 'high'
+                    });
+                    Audit.deduct(30, 'PhantomJS detected');
+                }
+
+                return issues;
+            },
+
+            hash(s) {
+                let h = 0;
+                for (let i = 0; i < s.length; i++) {
+                    h = Math.imul(31, h) + s.charCodeAt(i) | 0;
+                }
+                return Math.abs(h).toString(16).toUpperCase().padStart(8, '0');
+            }
+        };
+
+        // --- UI ---
+        const UI = {
+            init() {
+                this.container = document.getElementById('report');
+            },
+
+            row(tableId, label, val, ent, reason, spoof = false) {
+                const tbody = document.getElementById(tableId);
+                const tr = document.createElement('tr');
+                tr.innerHTML = `
+                    <td>${label}</td>
+                    <td class="val">${val}${spoof ? '<span class="spoof-alert">⚠ Spoof Detected</span>' : ''}</td>
+                    <td><span class="tag tag-${ent}">${ent.toUpperCase()}</span></td>
+                    <td><span class="note">${reason}</span></td>
+                `;
+                tbody.appendChild(tr);
+            },
+
+            section(title) {
+                const div = document.createElement('div');
+                const id = `sec-${title.replace(/\s+/g, '-')}`;
+                div.innerHTML = `
+                    <div class="sec-header">${title}</div>
+                    <table>
+                        <thead>
+                            <tr>
+                                <th style="width:20%">Vector</th>
+                                <th style="width:40%">Value</th>
+                                <th style="width:10%">Entropy</th>
+                                <th style="width:30%">Forensic Analysis</th>
+                            </tr>
+                        </thead>
+                        <tbody id="${id}"></tbody>
+                    </table>
+                `;
+                this.container.appendChild(div);
+                return id;
+            },
+
+            issueRow(tableId, type, detail, severity) {
+                const tbody = document.getElementById(tableId);
+                const tr = document.createElement('tr');
+                const color = severity === 'high' ? 'var(--fail)' : 'var(--warn)';
+                tr.innerHTML = `
+                    <td style="color: ${color}; font-weight: bold;">${type}</td>
+                    <td class="val" style="color: ${color};">${detail}</td>
+                    <td><span class="tag tag-${severity === 'high' ? 'high' : 'med'}">${severity.toUpperCase()}</span></td>
+                    <td><span class="note">Indicates possible fingerprint spoofing or manipulation</span></td>
+                `;
+                tbody.appendChild(tr);
+            }
+        };
+
+        // --- EXECUTION ---
+        async function RUN() {
+            UI.init();
+
+            // Hardware Probes
+            const sidHW = UI.section("Hardware & Rendering Fingerprints");
+            
+            const math = Probes.getMath();
+            UI.row(sidHW, "Math.acos(0.123456789)", math.acos.toFixed(15), "low", "Floating point implementation fingerprint. Low entropy alone.");
+
+            const gpu = Probes.getWebGL();
+            UI.row(sidHW, "WebGL Renderer", gpu.val, gpu.status, gpu.reason);
+
+            const audio = await Probes.getAudio();
+            UI.row(sidHW, "AudioContext Signature", audio.val, audio.status, audio.reason);
+
+            const canvas = Probes.getCanvas();
+            UI.row(sidHW, "Canvas Fingerprint Hash", canvas.val, canvas.status, canvas.reason);
+
+            // Navigator & System
+            const sidNav = UI.section("Navigator & System Properties");
+            
+            const nav = navigator;
+            UI.row(sidNav, "User Agent", nav.userAgent, "med", "Browser and OS identification string.");
+            UI.row(sidNav, "Platform", nav.platform, "low", "OS architecture string.");
+            
+            const cores = nav.hardwareConcurrency;
+            if (cores !== undefined) {
+                Audit.leak(1);
+                UI.row(sidNav, "Hardware Concurrency", cores, "med", "CPU core count. Helps narrow device type.");
+            } else {
+                UI.row(sidNav, "Hardware Concurrency", "Not available", "none", "CPU info hidden or unsupported.");
+            }
+
+            const mem = nav.deviceMemory;
+            if (mem !== undefined) {
+                Audit.leak(1);
+                UI.row(sidNav, "Device Memory", `${mem} GB`, "med", "RAM amount. Helps identify device category.");
+            } else {
+                UI.row(sidNav, "Device Memory", "Not available", "none", "Memory info hidden or unsupported.");
+            }
+
+            const screen = Probes.getScreen();
+            UI.row(sidNav, "Screen Resolution", screen.val, screen.status, screen.reason);
+
+            const tz = Probes.getTimezone();
+            UI.row(sidNav, "Timezone", tz.val, tz.status, tz.reason);
+
+            const langs = Probes.getLanguages();
+            UI.row(sidNav, "Languages", langs.val, langs.status, langs.reason);
+
+            const plugins = Probes.getPlugins();
+            UI.row(sidNav, "Browser Plugins", plugins.val, plugins.status, plugins.reason);
+
+            // Consistency Analysis
+            const issues = Probes.checkConsistency();
+            if (issues.length > 0) {
+                const sidIssues = UI.section("⚠ Consistency Issues Detected");
+                issues.forEach(issue => {
+                    UI.issueRow(sidIssues, issue.type, issue.detail, issue.severity);
+                });
+            }
+
+            // Final Rating
+            const labelEl = document.getElementById('stat-label');
+            const leakEl = document.getElementById('stat-leak');
+            const integrityEl = document.getElementById('stat-integrity');
+            const logEl = document.getElementById('summary-log');
+
+            leakEl.innerText = `${Audit.leakIndex.toFixed(1)}/10`;
+            integrityEl.innerText = `${Audit.integrityScore}/100`;
+
+            if (Audit.integrityScore < 60) {
+                labelEl.innerText = "SPOOFED / TAMPERED";
+                labelEl.className = "status-val inconsistent";
+                integrityEl.className = "status-val inconsistent";
+                logEl.innerText = "Critical inconsistencies detected. Multiple fingerprint values conflict. Manual tampering or spoofing suspected.";
+            } else if (Audit.integrityScore < 90) {
+                labelEl.innerText = "INCONSISTENT";
+                labelEl.className = "status-val inconsistent";
+                integrityEl.className = "status-val inconsistent";
+                logEl.innerText = "Minor inconsistencies found. Some values don't align as expected. Possible privacy extension or lightweight spoofing.";
+            } else if (Audit.protectionCount >= 3) {
+                labelEl.innerText = "HARDENED";
+                labelEl.className = "status-val hardened";
+                integrityEl.className = "status-val hardened";
+                logEl.innerText = `${Audit.protectionCount} fingerprinting vectors blocked or noised. Strong privacy protections active (e.g., Brave, Firefox with privacy.resistFingerprinting, or extensions).`;
+            } else if (Audit.protectionCount > 0) {
+                labelEl.innerText = "PARTIALLY PROTECTED";
+                labelEl.className = "status-val hardened";
+                integrityEl.className = "status-val hardened";
+                logEl.innerText = `${Audit.protectionCount} fingerprinting vectors protected. Some privacy measures active, but hardware is still partially identifiable.`;
+            } else {
+                labelEl.innerText = "FULLY EXPOSED";
+                labelEl.className = "status-val exposed";
+                integrityEl.className = "status-val exposed";
+                logEl.innerText = "Standard browser configuration. No fingerprinting protections detected. Hardware and software stack fully identifiable through multiple high-entropy vectors.";
+            }
+        }
+
+        // Run the audit when page loads
+        RUN();
+    </script>
+</body>
+
+</html>
